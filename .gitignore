@@ -1,0 +1,11 @@
+# Never commit real phone numbers or call logs
+spam_numbers*.txt
+*.vcf
+calllog*.txt
+*.log
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
