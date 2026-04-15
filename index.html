@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Block Android Spam Calls in Bulk — ADB Runbook</title>
+<meta name="description" content="Practical guide to bulk-blocking spam calls on Android using ADB, a vCard, and call-blocker apps. Written after a real mass-call attack.">
+<meta property="og:title" content="Block Android Spam Calls in Bulk — ADB Runbook">
+<meta property="og:description" content="When spam-callers flood your phone, here's how to extract the call log via ADB and block every number in one move.">
+<meta property="og:type" content="article">
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --ink: #e7e9ee; --muted: #9aa3b2;
+    --accent: #ffb454; --accent-2: #7ee787; --danger: #ff6b6b; --border: #262a33;
+    --code-bg: #0b0d12;
+  }
+  @media (prefers-color-scheme: light) {
+    :root { --bg:#fafafa; --panel:#fff; --ink:#1a1d23; --muted:#5c6370; --border:#e4e6eb; --code-bg:#f3f4f6; }
+  }
+  * { box-sizing: border-box; }
+  html,body { margin:0; padding:0; background:var(--bg); color:var(--ink);
+    font: 16px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
+  .wrap { max-width: 860px; margin: 0 auto; padding: 3rem 1.25rem 5rem; }
+  header { border-bottom: 1px solid var(--border); padding-bottom: 1.5rem; margin-bottom: 2rem; }
+  h1 { font-size: clamp(1.7rem, 4vw, 2.4rem); margin: 0 0 .4rem; line-height: 1.2; }
+  .tagline { color: var(--muted); margin: 0; }
+  h2 { margin-top: 2.5rem; padding-top: 1.2rem; border-top: 1px solid var(--border); font-size: 1.35rem; }
+  h3 { margin-top: 1.8rem; font-size: 1.1rem; color: var(--accent); }
+  p, li { color: var(--ink); }
+  a { color: var(--accent); text-decoration: none; border-bottom: 1px dashed var(--accent); }
+  a:hover { border-bottom-style: solid; }
+  code { font-family: "JetBrains Mono", Consolas, monospace; font-size: 0.92em;
+    background: var(--code-bg); padding: 0.12em 0.35em; border-radius: 4px; }
+  pre { background: var(--code-bg); padding: 1rem 1.1rem; border-radius: 8px;
+    overflow-x: auto; border: 1px solid var(--border); font-size: 0.88rem; line-height: 1.55; }
+  pre code { background: transparent; padding: 0; }
+  table { border-collapse: collapse; width: 100%; margin: 1rem 0; font-size: 0.94rem; }
+  th, td { text-align: left; padding: 0.6rem 0.8rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { background: var(--panel); font-weight: 600; }
+  .good { color: var(--accent-2); }
+  .bad  { color: var(--danger); }
+  .callout { background: var(--panel); border-left: 3px solid var(--accent);
+    padding: 0.9rem 1.1rem; border-radius: 6px; margin: 1.2rem 0; }
+  .callout.warn { border-left-color: var(--danger); }
+  .pills { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.8rem; }
+  .pill { background: var(--panel); border: 1px solid var(--border);
+    padding: 0.3rem 0.7rem; border-radius: 999px; font-size: 0.82rem; color: var(--muted); }
+  footer { margin-top: 4rem; padding-top: 1.5rem; border-top: 1px solid var(--border);
+    color: var(--muted); font-size: 0.88rem; }
+  .hero-badges { margin-top: 1rem; }
+  .hero-badges a { margin-right: .4rem; border: none; }
+  .copy-btn { float: right; background: var(--panel); border: 1px solid var(--border);
+    color: var(--muted); font-size: 0.75rem; padding: 0.15rem 0.55rem; border-radius: 4px;
+    cursor: pointer; margin-top: -2rem; margin-right: -0.2rem; position: relative; z-index: 1; }
+  .copy-btn:hover { color: var(--ink); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>Block Android Spam Calls in Bulk</h1>
+  <p class="tagline">When spammers flood your phone, here's how to extract the call log via ADB and neutralize every number in one move — without installing anything sketchy.</p>
+  <div class="pills">
+    <span class="pill">Android</span>
+    <span class="pill">ADB</span>
+    <span class="pill">No root</span>
+    <span class="pill">Works on stock Android</span>
+    <span class="pill">~10 minutes</span>
+  </div>
+  <div class="hero-badges">
+    <a href="https://github.com/hebelmx/android-spam-call-blocking">→ View source on GitHub</a>
+  </div>
+</header>
+
+<p>Written after a real incident where ~260 spam calls hit a phone in a few hours. Keeping it public because these attacks keep happening and the obvious solutions (blocking numbers one-by-one in the Phone app) don't scale.</p>
+
+<h2>The short version</h2>
+<ol>
+  <li>Connect the phone via <strong>Wireless debugging</strong> (USB is optional and often flaky).</li>
+  <li><code>adb shell content query --uri content://call_log/calls</code> to dump the call log.</li>
+  <li>Dedupe the numbers and drop your legitimate contacts.</li>
+  <li>Generate a <strong>single vCard</strong> where all spam numbers are TEL entries of one contact named "SPAM BLOCKED".</li>
+  <li>Import the vCard, then either toggle <em>Route to voicemail</em> on that contact (stock Android) or import the contact into a call-blocker app.</li>
+</ol>
+
+<h2>What works and what doesn't</h2>
+<table>
+  <thead><tr><th>Approach</th><th>Result</th></tr></thead>
+  <tbody>
+  <tr><td><code>content insert --uri content://com.android.blockednumber/blocked_numbers</code></td>
+      <td class="bad">❌ <code>SecurityException: Caller must be system, default dialer or default SMS app</code>. Shell UID has no write access.</td></tr>
+  <tr><td><code>am start -a android.settings.BLOCKED_NUMBERS_SETTINGS</code></td>
+      <td class="bad">❌ Intent not resolvable on many OEM builds (Motorola tested).</td></tr>
+  <tr><td><code>am start -a com.android.dialer.action.BLOCKED_NUMBERS_SETTINGS</code></td>
+      <td class="bad">❌ Activity not exported.</td></tr>
+  <tr><td><strong>vCard → "SPAM BLOCKED" contact → Route to voicemail</strong></td>
+      <td class="good">✅ Works on stock Android. One toggle silences every number.</td></tr>
+  <tr><td><strong>Import vCard / contact into a call-blocker app</strong></td>
+      <td class="good">✅ Cleanest — the app has the Default Dialer role and offers bulk import.</td></tr>
+  <tr><td>Carrier anti-spam service (Telcel, AT&amp;T, Movistar…)</td>
+      <td class="good">✅ Essential for ongoing attacks — on-device blocking is whack-a-mole against spoofed numbers.</td></tr>
+  </tbody>
+</table>
+
+<h2>Procedure</h2>
+
+<h3>0. Prerequisites</h3>
+<ul>
+  <li>ADB installed (<code>platform-tools</code>).</li>
+  <li>Phone with <strong>USB debugging</strong> or <strong>Wireless debugging</strong> enabled.</li>
+</ul>
+<div class="callout">
+  <strong>USB issues?</strong> If the port only says "USB charging" and Windows doesn't enumerate the device, try a known-good <em>data</em> cable, then go straight to Wireless debugging. That saved us in the original incident.
+</div>
+
+<h3>1. Connect over Wireless debugging</h3>
+<p>On the phone: <em>Settings → Developer options → Wireless debugging → Pair device with pairing code</em>.</p>
+<pre><code>adb pair &lt;ip&gt;:&lt;pair-port&gt; &lt;6-digit-code&gt;
+adb connect &lt;ip&gt;:&lt;connect-port&gt;
+adb devices   # should show "device"</code></pre>
+
+<h3>2. Dump the call log</h3>
+<pre><code>adb shell content query \
+  --uri content://call_log/calls \
+  --projection "number:date:type" &gt; calllog.txt</code></pre>
+
+<h3>3. Deduplicate and filter</h3>
+<p>Replace <code>YOUR_LEGIT_NUMBER</code> with the phone you actually want to keep hearing from.</p>
+<pre><code>grep -oE 'number=[^,]+' calllog.txt \
+  | sed 's/number=//' \
+  | grep -vE '^(YOUR_LEGIT_NUMBER|\+52YOUR_LEGIT_NUMBER)$' \
+  | sort -u &gt; spam_numbers.txt</code></pre>
+
+<h3>4. Build a vCard</h3>
+<p>A single contact with every spam number as a <code>TEL</code> entry. Script (<code>build_vcard.sh</code>):</p>
+<pre><code>#!/usr/bin/env bash
+set -euo pipefail
+IN="${1:-spam_numbers.txt}"
+OUT="${2:-spam_blocked.vcf}"
+{
+  echo "BEGIN:VCARD"
+  echo "VERSION:3.0"
+  echo "FN:SPAM BLOCKED"
+  echo "N:BLOCKED;SPAM;;;"
+  while IFS= read -r num; do
+    [[ -n "$num" ]] &amp;&amp; echo "TEL;TYPE=CELL:$num"
+  done &lt; "$IN"
+  echo "END:VCARD"
+} &gt; "$OUT"</code></pre>
+
+<h3>5. Push and import</h3>
+<pre><code># MSYS_NO_PATHCONV=1 stops Git Bash from mangling /sdcard paths
+MSYS_NO_PATHCONV=1 adb push spam_blocked.vcf /sdcard/Download/spam_blocked.vcf
+MSYS_NO_PATHCONV=1 adb shell am start \
+  -a android.intent.action.VIEW \
+  -d "file:///sdcard/Download/spam_blocked.vcf" \
+  -t "text/x-vcard"</code></pre>
+<p>If the import dialog doesn't appear on newer Android, open <em>Files → Downloads</em> on the phone and tap the <code>.vcf</code> manually.</p>
+
+<h3>6. Block</h3>
+<p>Do both for belt-and-suspenders:</p>
+<ul>
+  <li><strong>A.</strong> Contacts → <em>SPAM BLOCKED</em> → ⋮ → toggle <strong>Route to voicemail</strong>.</li>
+  <li><strong>B.</strong> Open your call-blocker app (Calls Blacklist by Vlad Lee, EAGLX Callblocker for Mexico, etc.) → <em>Import from contact</em> → select SPAM BLOCKED.</li>
+</ul>
+
+<h3>7. Clean up</h3>
+<ul>
+  <li>Turn Wireless debugging off — it's a risk on shared Wi-Fi.</li>
+  <li>Keep <code>spam_blocked.vcf</code>. You can import the same file on other phones or append new attackers to it.</li>
+</ul>
+
+<h2>Lessons from the incident</h2>
+<ul>
+  <li><strong>Don't trust "data" USB-C cables.</strong> Several in the drawer turned out to be charge-only. If <code>adb devices</code> is empty, swap cables first — but Wireless debugging is the faster fallback.</li>
+  <li><strong>Spoofed numbers are the norm.</strong> Most of the 260 attackers will never call from those same numbers again. On-device blocking matters less than enabling your <strong>carrier's anti-spam filter</strong> during an active attack.</li>
+  <li><strong>Local government blocklists help.</strong> Mexico has <a href="https://play.google.com/store/apps/details?id=com.eaglx.callblocker&hl=es_MX">EAGLX Callblocker</a> with a curated fraud-ring database — install it <em>before</em> you need it.</li>
+  <li><strong>After a cloud restore, audit what was installed.</strong> <code>dumpsys package &lt;pkg&gt; | grep -iE 'firstInstall|lastUpdate'</code> helps distinguish restored apps from ones an attacker pushed during the incident.</li>
+</ul>
+
+<div class="callout warn">
+  <strong>If you're currently under attack:</strong> silence the phone first (Do Not Disturb → Contacts only), then call your carrier to enable anti-spam filtering, <em>then</em> run this runbook. Doing it in that order stops the bleeding while you work.
+</div>
+
+<footer>
+  Source, issues, and pull requests: <a href="https://github.com/hebelmx/android-spam-call-blocking">github.com/hebelmx/android-spam-call-blocking</a>.
+  Feel free to fork and adapt. No warranty — verify commands before running on your own device.
+</footer>
+
+</div>
+</body>
+</html>
